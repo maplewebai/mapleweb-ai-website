@@ -36,3 +36,23 @@ test('Manager explicit direct assignments verify remote result and respect pause
  assert.equal(calls,2);
  assert.match((await supervisorInstruction(env,'Show all agents')).reply,/Chat Helper/);
 });
+
+test('ordinary supervision questions use real records, do not run a task or consume AI',async t=>{
+ const {env,sql}=setup(t);
+ await supervisorInstruction(env,'Pause agent Research');
+ sql.prepare('INSERT INTO manager_commands(id,role,action,project_id,input_json,state,result_status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)').run('test-failed','finance','status','CASE999','{}','FAILED_OR_UNCERTAIN','test failure',new Date().toISOString(),new Date().toISOString());
+ let dispatches=0,checks=0;
+ const options={dispatch:async()=>{dispatches++;throw Error('No execution allowed');},health:async()=>{checks++;return {liveRolesVerified:1,totalRoles:8,results:[{agent:'finance',verified:true},{agent:'research',verified:false}]}}};
+ assert.match((await supervisorInstruction(env,'Do you have access to execute tasks, trigger agents, or interact with the live staging environment?',options)).reply,/authenticated Manager application can access/);
+ assert.match((await supervisorInstruction(env,'Access the agent directory',options)).reply,/Research/);
+ for(const message of ['Check agents’ activity and progress','Identify problems','Check agent activity and progress']){
+  const result=await supervisorInstruction(env,message,options);
+  assert.match(result.reply,/1 of 8/);
+  assert.match(result.reply,/CASE999: failed or uncertain/);
+  assert.match(result.reply,/Research: paused/);
+  assert.match(result.reply,/No job was started/);
+ }
+ assert.equal(checks,3);assert.equal(dispatches,0);
+ assert.equal(await supervisorInstruction(env,'Do not assign research for project CASE001',options),null);
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM manager_commands').get().n,1);
+});

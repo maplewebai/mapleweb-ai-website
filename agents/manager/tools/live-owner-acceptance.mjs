@@ -195,6 +195,14 @@ async function main(){
  assert.equal(direct.taskResult.state,'COMPLETED');assert.equal(direct.taskResult.resultStatus,'RESEARCH_PLAN_ONLY');assert.equal(direct.jobExecuted,true);
  assert.ok(markup.includes('Supervise all agents'));
  console.log('PASS: owner-only supervision directory and actual directly delegated remote research job, no second approval.');
+ for(const message of ['Do you have access to execute tasks?','Access the agent directory','Check agent activity and progress','Identify problems']){
+  const supervision=await req('/api/manager/chat',{method:'POST',body:{synthetic:true,threadId:t.id,message},expected:201});
+  assert.equal(supervision.kind,'verified-record');
+  assert.equal(supervision.jobExecuted,false);
+  assert.match(supervision.reply,/Manager|agent/i);
+  if(message==='Identify problems')assert.match(supervision.reply,/Problems and blockers/);
+ }
+ console.log('PASS: natural-language operational supervision, directory, progress and problem report without model inference or task execution.');
  await req('/api/hq/knowledge',{auth:false,expected:401});
  const caps=await req('/api/hq/capabilities');assert.equal(caps.virtualComputer,'NOT_CONNECTED');assert.equal(caps.paidFallback,false);
  assert.ok(markup.includes('id="hqKnowledgePanel"'));

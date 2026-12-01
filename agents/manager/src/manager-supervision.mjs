@@ -5,6 +5,9 @@ import {requireDb} from './store.mjs';
 import {buildAgentCommand} from './agent-workspace.mjs';
 import {parseCommand,interpretOwnerTask,proposeCommand,decideCommand,requireRoleRunning,requireRemoteRole} from './manager-commands.mjs';
 import {sendInternalMail} from './internal-mail.mjs';
+import {checkRoleHealth} from './cloudflare.mjs';
+import {listCommands} from './manager-commands.mjs';
+import {listJobs} from './store.mjs';
 const labels={'website-developer':'Website Developer','customer-care':'Customer Care','quality-checker':'Quality Checker','sales':'Sales','research':'Research','support':'Support','finance':'Finance','publishing':'Publishing'};
 const norm=s=>s.toLowerCase().trim().replace(/[-_]+/g,' ').replace(/\s+/g,' ');
 export async function supervisionDirectory(env){
@@ -20,9 +23,51 @@ async function target(env,name){
  if(matches.length!==1)throw bad(matches.length?'Ambiguous agent name; use its exact ID':'Agent not found; say Show all agents',404);
  return matches[0];
 }
-export async function supervisorInstruction(env,message,{dispatch}={}){
+// Read-only supervision requests run in the application, never through model-generated commands.
+export function supervisionIntent(text){
+ const q=norm(text.replace(/[’']/g,'').replace(/[?.!]+$/,''));
+ if(/^(?:do you have|have you got|can you|are you able to) (?:direct |operational )?access(?: to)?(?: the)? (?:agents?|agent directory|management application|live staging environment|execute tasks|trigger agents|assign tasks)(?:\b.*)?$/.test(q)||/^(?:what (?:access|permissions) do you have|what are your permissions|can you (?:execute tasks|trigger agents|assign tasks to agents|communicate with agents|manage agents))$/.test(q))return 'access';
+ if(/^(?:access|open|show|list|view|check) (?:me )?(?:the |my )?agent directory$/.test(q))return 'directory';
+ if(/^(?:identify|find|detect|report|check for) (?:any |all |the )?(?:agent )?(?:problems|issues|blockers|delays)(?: and (?:report|explain) (?:them|the problems))?$/.test(q)||/^(?:are there|do we have) (?:any )?(?:agent )?(?:problems|issues|blockers|delays)$/.test(q))return 'report';
+ if(/^(?:check|monitor|review|show|report|tell me about) (?:me )?(?:the |my |all )?(?:agents?(?: activity| progress| status| performance| health| connections| tasks)?(?: and (?:their )?(?:activity|progress|problems|health|status))?|(?:activity|progress|status) of (?:all |the |my )?agents)(?: and (?:identify|report|find) (?:any )?(?:problems|issues|blockers))?$/.test(q)&&!['check agents','check agent health','check all agents'].includes(q))return 'report';
+ return null;
+}
+export async function supervisionReport(env,{health=checkRoleHealth}={}){
+ const directory=await supervisionDirectory(env);
+ const {tasks}=await listCommands(env);
+ const jobs=await listJobs(requireDb(env));
+ let status;
+ try{status=await health(env);}catch{status=null;}
+ const lines=['Manager operational supervision — verified staging records (read-only).',
+  'Directory: '+(directory.length-1)+' agents plus Manager.',
+  status?status.liveRolesVerified+' of '+status.totalRoles+' agent health endpoints verified in this check.':'Agent health could not be verified in this check.',
+  'Agent activity and progress (up to 30 latest task records and 50 job records; not a continuous activity feed):'];
+ for(const a of directory){
+  const records=tasks.filter(t=>t.role===a.role),recent=records[0],job=jobs.find(j=>j.role===a.role);
+  const h=status?.results.find(r=>r.agent===a.role);
+  lines.push(a.name+' — '+(a.paused?'paused':'not paused')+(h?(h.verified?'; health verified':'; health NOT verified'):'')+(a.custom?'; custom profile, role-level records are not individual activity':recent?'; latest task '+recent.project_id+': '+recent.state+(recent.result_status?' / '+recent.result_status:''):'; no recent task record')+(!a.custom&&job?'; latest recorded job '+job.project_id+' / '+job.action:''));
+ }
+ const issues=[];
+ if(!status)issues.push('Health check unavailable.');
+ else for(const r of status.results.filter(r=>!r.verified))issues.push(r.agent+': health not verified.');
+ for(const a of directory.filter(a=>a.paused))issues.push(a.name+': paused for new work.');
+ const uncertain=tasks.filter(t=>t.state==='FAILED_OR_UNCERTAIN'),waiting=tasks.filter(t=>t.state==='AWAITING_APPROVAL'),running=tasks.filter(t=>t.state==='RUNNING');
+ for(const t of uncertain.slice(0,10))issues.push(t.role+' / '+t.project_id+': failed or uncertain; investigate before retry.');
+ if(waiting.length)issues.push(waiting.length+' recent task(s) awaiting owner approval.');
+ if(running.length)issues.push(running.length+' recent task(s) recorded as running; completion not verified.');
+ lines.push('Problems and blockers: '+(issues.length?'\n'+issues.join('\n'):'No issue found in these bounded records; this does not prove that all work is complete or problem-free.'));
+ lines.push('No job was started by this read-only report. Live customer operations, publication and payments remain blocked.');
+ return {reply:lines.join('\n')};
+}
+export async function supervisorInstruction(env,message,{dispatch,health=checkRoleHealth}={}){
  const t=message.trim().replace(/[.!?]+$/,'').replace(/^(?:(?:manager[, :]+|please\s+|i want you to\s+))+/i,'');
- if(/^(?:show|list) (?:me )?(?:all )?agents$/i.test(t)){
+ const intent=supervisionIntent(t);
+ if(intent==='access'){
+   const agents=await supervisionDirectory(env);
+   return {reply:'Yes. The authenticated Manager application can access its private directory ('+(agents.length-1)+' agents plus Manager), check configured agent health, read recorded tasks and progress, identify recorded problems, and execute supported owner-authorized staging assignments. The general AI advice model does not itself hold credentials or execute jobs. Say Check agent activity and progress, Identify problems, or Assign Research for project CASE001: fictional bakery. No external login, customer publication or payments are authorized.'};
+ }
+ if(intent==='report')return supervisionReport(env,{health});
+ if(intent==='directory'||/^(?:show|list) (?:me )?(?:all )?agents$/i.test(t)){
    const agents=await supervisionDirectory(env);
    return {reply:'Manager supervision — '+(agents.length-1)+' agents plus Manager:\n'+agents.map(a=>a.name+' — '+(a.paused?'Paused':'Available')+' — '+(a.execution==='INTERNAL_ASSIGNMENT_ONLY'?'internal assignments only':a.role)).join('\n')+'\nUse Assign <agent name> for project <ID> or Pause agent <name> / Resume agent <name>. Owner commands only.'};
  }

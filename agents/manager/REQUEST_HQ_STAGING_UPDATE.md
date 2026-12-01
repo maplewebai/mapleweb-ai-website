@@ -55,3 +55,5 @@ Free-plan verification passed and all eight live roles passed. AI returned unava
 - Correct old unit-test fixture to include existing custom agent schema required for individual pause enforcement; repeat unchanged safety assertions and full deployment acceptance.
 
 - HQ intelligence upgrade: shared owner-curated knowledge retrieval and provenance for all agent chats, bounded calculator, approved fixed-host HTTP reference text reader, capability report and mobile knowledge management. Preserve existing Manager and eight remote staging workers, no new subscriptions, browser claims, arbitrary computation, external email, model training or publication. Require local and live acceptance.
+
+- Repair natural-language read-only operational supervision, including access questions, agent directory, task progress and bounded problem reports. Keep explicit owner authorization for mutations, no new privileges, private staging only, no paid fallback and existing QA and rollback safeguards. Verify new regression tests and live read-only chat commands before retaining deployment.
